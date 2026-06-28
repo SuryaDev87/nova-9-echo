@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { AfterimagePass } from 'three/examples/jsm/postprocessing/AfterimagePass.js';
 
 // Core Imports
 import { SceneManager } from './core/SceneManager.js';
@@ -30,12 +31,8 @@ const combatSystem = new CombatSystem(sceneManager.scene, player, hazardSystem, 
 const thrusterParticles = new ThrusterParticles(sceneManager.scene);
 
 // --- Lighting ---
-const ambientLight = new THREE.AmbientLight(0x00ffff, 0.8); 
+const ambientLight = new THREE.AmbientLight(0x101828, 0.2);
 sceneManager.scene.add(ambientLight);
-
-const playerLight = new THREE.PointLight(0xff0055, 2.0, 50);
-sceneManager.camera.add(playerLight); 
-sceneManager.scene.add(sceneManager.camera); 
 
 // --- 2. Audio Setup ---
 const listener = new THREE.AudioListener();
@@ -55,25 +52,78 @@ async function startAudio() {
 }
 
 // --- 3. Post-Processing (Tuned for Neon Vibrancy) ---
+sceneManager.renderer.toneMapping = THREE.ReinhardToneMapping;
+sceneManager.renderer.toneMappingExposure = 1.5;
+
 const composer = new EffectComposer(sceneManager.renderer);
 composer.addPass(new RenderPass(sceneManager.scene, sceneManager.camera));
 
-// Threshold 0.85 ensures only bright neon accents bloom, preventing full-screen washout
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.6, 0.4, 0.85);
+// Tight bloom — only the brightest emissive tips glow, no full-screen washout
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.4, 0.4, 0.85);
 composer.addPass(bloomPass);
+
+const afterimagePass = new AfterimagePass(0.96);
+afterimagePass.enabled = false;
+composer.addPass(afterimagePass);
 
 // --- 4. Game Logic & UI ---
 let gameState = 'MENU';
 let cameraShake = 0;
+let score = 0;
+let survivalTime = 0;
+
+const SCORE_BASE_RATE = 12;
+const SURVIVAL_RATE_GROWTH = 0.04;
+
+function computeScoreMultiplier(player, hazardSystem) {
+    const speedBonus = Math.min(player.velocity.length() / 25, 1) * 1.5;
+
+    let hazardBonus = 0;
+    for (const hazard of hazardSystem.hazards) {
+        const dist = hazard.position.distanceTo(player.position);
+        if (dist < 20) {
+            hazardBonus = Math.max(hazardBonus, (1 - dist / 20) * 2);
+        }
+    }
+
+    return 1 + speedBonus + hazardBonus;
+}
+
+function getNearestHazardDistance(playerPosition, hazardSystem) {
+    let minDist = Infinity;
+    for (const hazard of hazardSystem.hazards) {
+        minDist = Math.min(minDist, hazard.position.distanceTo(playerPosition));
+    }
+    return minDist;
+}
+
+function applyDangerCameraShake(camera, playerPosition, hazardSystem) {
+    const hazardDist = getNearestHazardDistance(playerPosition, hazardSystem);
+    if (hazardDist >= 5) return;
+
+    const danger = 1 - hazardDist / 5;
+    const t = performance.now() * 0.001;
+    camera.position.x += Math.sin(t * 47) * danger * 0.06;
+    camera.position.y += Math.cos(t * 53) * danger * 0.06;
+}
+
+function applyCollisionCameraShake(camera, intensity) {
+    camera.position.x += (Math.random() - 0.5) * intensity;
+    camera.position.y += (Math.random() - 0.5) * intensity;
+}
 
 function resetGame() {
     player.position.set(0, 0, 0);
     player.velocity.set(0, 0, 0);
     hazardSystem.hazards.forEach(h => hazardSystem._disposeHazard(h));
     hazardSystem.hazards = [];
+    score = 0;
+    survivalTime = 0;
     gameState = 'PLAYING';
     if (window.gameOverScreen) window.gameOverScreen.style.display = 'none';
     cameraShake = 0;
+    uiManager.updateScore(0);
+    uiManager.updateMultiplier(1);
 }
 
 function createUI() {
@@ -115,10 +165,10 @@ inputManager.bindAction('FORWARD', 'KeyW');
 inputManager.bindAction('BACKWARD', 'KeyS');
 inputManager.bindAction('LEFT', 'KeyA');
 inputManager.bindAction('RIGHT', 'KeyD');
-inputManager.bindAction('UP', ['Space']);
+inputManager.bindAction('UP', 'ArrowUp');
 inputManager.bindAction('DOWN', ['ShiftLeft', 'ShiftRight']);
+inputManager.bindAction('DASH', 'Space');
 inputManager.bindAction('COMBAT_PULSE', 'KeyE');
-inputManager.bindAction('ODM_DASH', 'KeyQ');
 
 // --- 6. Game Loop ---
 let lastTime = performance.now();
@@ -130,16 +180,27 @@ function animate(currentTime) {
 
     if (gameState === 'PLAYING') {
         player.handleInput(inputManager);
+
+        if (inputManager.consumeClick()) {
+            const ribAnchor = levelGenerator.getNearestRibAnchor(player.position);
+            player.fireMagneticTether(ribAnchor);
+        }
+
         combatSystem.update(inputManager);
         player.update(deltaTime);
         levelGenerator.update(player.position.z);
+
+        afterimagePass.enabled = player.motionBlurTimer > 0;
+        if (afterimagePass.enabled) {
+            afterimagePass.uniforms.damp.value = 0.78;
+        }
         
         const didCollide = hazardSystem.update(deltaTime, player.position);
         if (didCollide) {
             cameraShake = 3.0; 
             gameState = 'GAME_OVER';
             window.gameOverScreen.style.display = 'block';
-            document.getElementById('final-score').innerText = `Final Score: ${Math.floor(Math.abs(player.position.z))}`;
+            document.getElementById('final-score').innerText = `Final Score: ${Math.floor(score)}`;
             if (music.isPlaying) music.stop();
         }
         
@@ -149,17 +210,26 @@ function animate(currentTime) {
 
         const targetCamPos = new THREE.Vector3(player.position.x * 0.3, player.position.y + 2, player.position.z + 15);
         sceneManager.camera.position.lerp(targetCamPos, 0.1 * GAME_SPEED);
-        
+
+        applyDangerCameraShake(sceneManager.camera, player.position, hazardSystem);
+
         if (cameraShake > 0) {
-            sceneManager.camera.position.x += (Math.random() - 0.5) * cameraShake;
-            sceneManager.camera.position.y += (Math.random() - 0.5) * cameraShake;
-            cameraShake *= 0.85; 
+            applyCollisionCameraShake(sceneManager.camera, cameraShake);
+            cameraShake *= 0.85;
         }
         sceneManager.camera.lookAt(player.position);
 
-        uiManager.updateScore(Math.floor(Math.abs(player.position.z)));
+        survivalTime += rawDelta;
+        const multiplier = computeScoreMultiplier(player, hazardSystem);
+        const survivalRate = 1 + survivalTime * SURVIVAL_RATE_GROWTH;
+        score += multiplier * survivalRate * rawDelta * SCORE_BASE_RATE;
+
+        uiManager.updateScore(Math.floor(score));
+        uiManager.updateMultiplier(multiplier);
         thrusterParticles.update(player.position, player.velocity.length() > 0.1);
     }
+
+    inputManager.endFrame();
     composer.render();
 }
 

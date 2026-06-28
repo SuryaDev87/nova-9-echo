@@ -29,11 +29,6 @@ export class CombatSystem {
             this.triggerPulse();
         }
 
-        // Mobility Key: Q (ODM Dash)
-        if (inputManager.isActionActive('ODM_DASH')) {
-            this.triggerDash();
-        }
-
         // Ring follows player
         this.pulseRing.position.set(this.player.position.x, this.player.position.y, this.player.position.z - 5);
     }
@@ -58,12 +53,6 @@ export class CombatSystem {
                 this.destroyHazard(h, i);
             }
         }
-    }
-
-    triggerDash() {
-        // High speed burst forward
-        this.player.velocity.z -= 15; 
-        console.log("ODM DASH ENGAGED");
     }
 
     destroyHazard(hazard, index) {

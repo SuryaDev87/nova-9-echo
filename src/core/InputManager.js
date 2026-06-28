@@ -2,7 +2,9 @@
 export class InputManager {
     constructor() {
         this.keys = new Map();
+        this.prevKeys = new Map();
         this.bindings = new Map();
+        this.clickQueued = false;
         
         // Track specific mouse buttons
         this.mouse = { 
@@ -17,7 +19,10 @@ export class InputManager {
         
         // Distinguish between Mouse Buttons
         window.addEventListener('mousedown', (e) => {
-            if (e.button === 0) this.mouse.isLeftDown = true;
+            if (e.button === 0) {
+                this.mouse.isLeftDown = true;
+                this.clickQueued = true;
+            }
             if (e.button === 2) this.mouse.isRightDown = true;
         });
         
@@ -48,6 +53,25 @@ export class InputManager {
             if (boundAction === action && this.keys.get(code)) return true;
         }
         return false;
+    }
+
+    consumeActionPressed(action) {
+        for (let [code, boundAction] of this.bindings) {
+            if (boundAction === action && this.keys.get(code) && !this.prevKeys.get(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    consumeClick() {
+        if (!this.clickQueued) return false;
+        this.clickQueued = false;
+        return true;
+    }
+
+    endFrame() {
+        this.prevKeys = new Map(this.keys);
     }
 
     getMouseState() {

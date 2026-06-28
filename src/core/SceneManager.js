@@ -14,18 +14,10 @@ export class SceneManager {
         document.body.appendChild(this.renderer.domElement);
 
         // --- LIGHTING ---
-        // 1. Ambient: Soft light everywhere
-        const ambientLight = new THREE.AmbientLight(0x404040, 2); 
-        this.scene.add(ambientLight);
-
-        // 2. Directional: Creates highlights on the geometry (like the station walls)
-        const dirLight = new THREE.DirectionalLight(0x00d4ff, 1.5);
+        // Subtle directional fill — player headlight is the primary local light source
+        const dirLight = new THREE.DirectionalLight(0x00d4ff, 0.35);
         dirLight.position.set(0, 10, 10);
         this.scene.add(dirLight);
-
-        // 3. Point: Adds intensity where the player flies
-        this.pointLight = new THREE.PointLight(0xffffff, 2, 50);
-        this.scene.add(this.pointLight);
 
         window.addEventListener('resize', () => {
             this.camera.aspect = window.innerWidth / window.innerHeight;
