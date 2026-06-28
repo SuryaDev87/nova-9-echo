@@ -1,0 +1,68 @@
+/* --- Global Reset --- */
+body, html {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    width: 100%;
+    background-color: black;
+    overflow: hidden; /* Removes scrollbars */
+    color: cyan;
+    font-family: sans-serif;
+}
+
+/* --- UI Layer --- 
+   This layer sits on top. We keep pointer-events: none
+   so the game (Three.js) receives clicks by default. 
+*/
+#ui-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none; 
+    z-index: 10;
+}
+
+/* --- Menu Containers ---
+   Using height: 100% instead of 100vh prevents 
+   layout shifts and ensures it matches the parent.
+*/
+.menu-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    text-align: center;
+    pointer-events: auto; /* Re-enables clicks for the menu itself */
+}
+
+/* --- Button Fix --- 
+   This ensures that no matter where the button is, 
+   it overrides the 'none' setting of the parent.
+*/
+#ui-layer button {
+    pointer-events: auto;
+    cursor: pointer;
+    padding: 15px 30px;
+    border: none;
+    font-weight: bold;
+}
+
+h1 {
+    margin-bottom: 20px;
+}
+
+/* --- Vignette --- */
+#game-vignette {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    background: radial-gradient(circle, transparent 50%, rgba(0,0,0,0.6) 100%);
+    z-index: 100;
+}
