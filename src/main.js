@@ -30,8 +30,11 @@ const hazardSystem = new HazardSystem(sceneManager.scene);
 const combatSystem = new CombatSystem(sceneManager.scene, player, hazardSystem, sceneManager.camera);
 const thrusterParticles = new ThrusterParticles(sceneManager.scene);
 
+// --- Starfield ---
+createStarfield(sceneManager.scene);
+
 // --- Lighting ---
-const ambientLight = new THREE.AmbientLight(0x101828, 0.2);
+const ambientLight = new THREE.AmbientLight(0x202840, 0.3);
 sceneManager.scene.add(ambientLight);
 
 // --- 2. Audio Setup ---
@@ -51,15 +54,88 @@ async function startAudio() {
     if (music.buffer && !music.isPlaying) music.play();
 }
 
+// --- Starfield Background with Nebula ---
+function createStarfield(scene) {
+    // Stars — bright white points in deep space
+    const starCount = 3000;
+    const positions = new Float32Array(starCount * 3);
+
+    for (let i = 0; i < starCount; i++) {
+        const radius = 200 + Math.random() * 500;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        positions[i * 3] = Math.sin(phi) * Math.cos(theta) * radius;
+        positions[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * radius;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 800;
+    }
+
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const starMat = new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 0.6,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+    });
+
+    const stars = new THREE.Points(starGeo, starMat);
+    scene.add(stars);
+
+    // Nebula — large diffuse purple/blue haze particles for depth
+    const nebulaCount = 200;
+    const nebulaPos = new Float32Array(nebulaCount * 3);
+    const nebulaColors = new Float32Array(nebulaCount * 3);
+
+    for (let i = 0; i < nebulaCount; i++) {
+        const radius = 150 + Math.random() * 400;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        nebulaPos[i * 3] = Math.sin(phi) * Math.cos(theta) * radius;
+        nebulaPos[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * radius * 0.5; // flatten vertically
+        nebulaPos[i * 3 + 2] = (Math.random() - 0.5) * 600;
+
+        // Random hue between deep purple and dark blue
+        const tint = Math.random();
+        const r = tint < 0.5 ? 0.15 + Math.random() * 0.2 : 0.05 + Math.random() * 0.1;
+        const g = 0.02 + Math.random() * 0.08;
+        const b = 0.2 + Math.random() * 0.4;
+        nebulaColors[i * 3] = r;
+        nebulaColors[i * 3 + 1] = g;
+        nebulaColors[i * 3 + 2] = b;
+    }
+
+    const nebulaGeo = new THREE.BufferGeometry();
+    nebulaGeo.setAttribute('position', new THREE.BufferAttribute(nebulaPos, 3));
+    nebulaGeo.setAttribute('color', new THREE.BufferAttribute(nebulaColors, 3));
+
+    const nebulaMat = new THREE.PointsMaterial({
+        size: 8.0 + Math.random() * 4.0,
+        transparent: true,
+        opacity: 0.15,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+        vertexColors: true,
+        depthWrite: false,
+    });
+
+    const nebula = new THREE.Points(nebulaGeo, nebulaMat);
+    scene.add(nebula);
+
+    return { stars, nebula };
+}
+
 // --- 3. Post-Processing (Tuned for Neon Vibrancy) ---
 sceneManager.renderer.toneMapping = THREE.ReinhardToneMapping;
-sceneManager.renderer.toneMappingExposure = 1.5;
+sceneManager.renderer.toneMappingExposure = 1.8;
 
 const composer = new EffectComposer(sceneManager.renderer);
 composer.addPass(new RenderPass(sceneManager.scene, sceneManager.camera));
 
-// Tight bloom — only the brightest emissive tips glow, no full-screen washout
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.4, 0.4, 0.85);
+// High bloom — neon light bleeds into open space for hazy high-tech atmosphere
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 2.2, 0.45, 0.8);
 composer.addPass(bloomPass);
 
 const afterimagePass = new AfterimagePass(0.96);

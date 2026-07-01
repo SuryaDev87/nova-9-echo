@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Level target distances per sector */
+const LEVEL_TARGETS = [0, 300, 550, 850, 1200, 1600];
+
 export class LevelGenerator {
     constructor(scene) {
         this.scene = scene;
@@ -7,53 +10,114 @@ export class LevelGenerator {
         this.chunkSize = 60;
         this.renderDistance = 3;
 
+        this.currentLevel = 1;
         this.difficulty = 1;
-        this.baseSpawnRate = 0.03; // Slightly increased for combat focus
+        this.baseSpawnRate = 0.03;
+        this.targetDistance = this._getTargetForLevel(1);
 
-        // --- VISUAL STYLE: muted tunnel, hazards read as foreground ---
-        this.hullMaterial = new THREE.MeshStandardMaterial({
-            color: 0x0a0c12,
-            metalness: 0.9,
-            roughness: 0.35,
-            side: THREE.BackSide,
-        });
+        // Scanline texture for wall detail
+        this.scanlineTexture = this._createScanlineTexture();
 
-        this.ribMaterial = new THREE.MeshPhongMaterial({
-            color: 0x151a22,
-            specular: 0x00d4ff,
-            shininess: 90,
-        });
-
-        this.wallGridMaterial = new THREE.MeshBasicMaterial({
-            color: 0x00d4ff,
-            wireframe: true,
+        this.hullMaterial = new THREE.MeshBasicMaterial({
+            color: 0x101828,
             transparent: true,
-            opacity: 0.1,
+            opacity: 0.85,
             side: THREE.BackSide,
-            depthWrite: false,
         });
 
-        this.debrisMaterial = new THREE.MeshStandardMaterial({
-            color: 0x333338,
-            metalness: 0.8,
-            roughness: 0.7,
+        this.ribMaterial = new THREE.MeshBasicMaterial({
+            color: 0x00aacc,
+            transparent: true,
+            opacity: 0.7,
         });
 
-        this.panelMaterial = new THREE.MeshStandardMaterial({
-            color: 0x1a2230,
-            metalness: 0.9,
-            roughness: 0.2,
+        // Solid hull panels with scanline grid texture
+        this.panelSegmentMaterial = new THREE.MeshBasicMaterial({
+            color: 0x0a1a2a,
+            map: this.scanlineTexture,
+            transparent: true,
+            opacity: 0.5,
+            side: THREE.DoubleSide,
         });
 
-        this.beamMaterial = new THREE.MeshStandardMaterial({
-            color: 0x222830,
-            metalness: 0.85,
-            roughness: 0.2,
+        this.debrisMaterial = new THREE.MeshBasicMaterial({
+            color: 0x2a3a4a,
+            transparent: true,
+            opacity: 0.7,
+        });
+
+        this.panelMaterial = new THREE.MeshBasicMaterial({
+            color: 0x1a3a5a,
+            transparent: true,
+            opacity: 0.6,
+        });
+
+        this.beamMaterial = new THREE.MeshBasicMaterial({
+            color: 0x2a4a5a,
+            transparent: true,
+            opacity: 0.5,
         });
     }
 
+    /**
+     * Returns the target distance (in z units) for a given level.
+     */
+    _getTargetForLevel(level) {
+        if (level < LEVEL_TARGETS.length) return LEVEL_TARGETS[level];
+        // Beyond defined levels: scale linearly
+        return LEVEL_TARGETS[LEVEL_TARGETS.length - 1] + (level - (LEVEL_TARGETS.length - 1)) * 500;
+    }
+
+    _createScanlineTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#060a12';
+        ctx.fillRect(0, 0, 64, 64);
+
+        ctx.strokeStyle = 'rgba(0, 190, 255, 0.10)';
+        ctx.lineWidth = 1;
+        for (let y = 0; y < 64; y += 3) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(64, y);
+            ctx.stroke();
+        }
+
+        ctx.strokeStyle = 'rgba(0, 160, 255, 0.06)';
+        for (let x = 0; x < 64; x += 4) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, 64);
+            ctx.stroke();
+        }
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(8, 4);
+        return texture;
+    }
+
+    /**
+     * Resets the generator for a new level, clearing all chunks and scaling difficulty.
+     */
+    resetForLevel(level) {
+        // Dispose all existing chunks
+        for (const [index, group] of this.chunks) {
+            this._disposeChunk(index);
+        }
+        this.chunks.clear();
+
+        this.currentLevel = level;
+        this.targetDistance = this._getTargetForLevel(level);
+        this.difficulty = 1 + (level - 1) * 0.4;
+        this.baseSpawnRate = 0.03 + (level - 1) * 0.012;
+    }
+
     update(playerZ) {
-        this.difficulty = 1 + (Math.abs(playerZ) / 1000);
         const currentChunkIndex = Math.floor(-playerZ / this.chunkSize);
         
         for (const [index, group] of this.chunks) {
@@ -108,18 +172,55 @@ export class LevelGenerator {
         const group = new THREE.Group();
         const zOffset = index * -this.chunkSize;
 
-        // 1. Structural Hull + wireframe grid overlay for depth/scale
+        // 1. Structural Hull (back wall)
         const hullGeo = new THREE.CylinderGeometry(18, 18, this.chunkSize, 24, 1, true);
         const hull = new THREE.Mesh(hullGeo, this.hullMaterial);
         hull.rotation.x = Math.PI / 2;
         hull.position.z = zOffset - (this.chunkSize / 2);
         group.add(hull);
 
-        const gridGeo = new THREE.CylinderGeometry(17.92, 17.92, this.chunkSize, 24, 12, true);
-        const grid = new THREE.Mesh(gridGeo, this.wallGridMaterial);
-        grid.rotation.x = Math.PI / 2;
-        grid.position.z = zOffset - (this.chunkSize / 2);
-        group.add(grid);
+        // 1b. Solid curved panel segments with scanline texture
+        for (let s = 0; s < 3; s++) {
+            const segStart = s * (this.chunkSize / 3) + 2;
+            const segLen = (this.chunkSize / 3) - 4;
+            if (segLen <= 0) continue;
+            const panelSeg = new THREE.Mesh(
+                new THREE.CylinderGeometry(17.9, 17.9, segLen, 24, 1, true),
+                this.panelSegmentMaterial
+            );
+            panelSeg.rotation.x = Math.PI / 2;
+            panelSeg.position.z = zOffset - segStart - segLen / 2;
+            group.add(panelSeg);
+        }
+
+        // 1c. Longitudinal beams with depth taper (thicker toward player = higher z)
+        for (let b = 0; b < 6; b++) {
+            const angle = (b / 6) * Math.PI * 2;
+            const beamRadius = 17.5;
+            const bx = Math.cos(angle) * beamRadius;
+            const by = Math.sin(angle) * beamRadius;
+
+            // Segment the beam into 3 parts, tapering thickness toward far end
+            const segments = 3;
+            const segLen = this.chunkSize / segments;
+            for (let s = 0; s < segments; s++) {
+                const depthFactor = 1 - (s / segments);
+                const beamWidth = 0.15 + depthFactor * 0.35;
+                const segZ = zOffset - s * segLen - segLen / 2;
+
+                const beam = new THREE.Mesh(
+                    new THREE.BoxGeometry(beamWidth, beamWidth, segLen),
+                    new THREE.MeshBasicMaterial({
+                        color: 0x00bbee,
+                        transparent: true,
+                        opacity: 0.25 + depthFactor * 0.25,
+                    })
+                );
+                beam.position.set(bx, by, segZ);
+                beam.lookAt(0, 0, segZ);
+                group.add(beam);
+            }
+        }
 
         // 2. Structural Ribs — Phong specular catches player headlight on edges
         for (let i = 0; i < 3; i++) {
